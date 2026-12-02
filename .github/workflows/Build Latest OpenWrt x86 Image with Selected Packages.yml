@@ -5,51 +5,127 @@ on:
     tags:
       - 'passwall-*'
   workflow_dispatch:
+    inputs:
+      target_device:
+        description: '选择构建机型（all = 同时构建两个机型）'
+        type: choice
+        required: false
+        default: 'all'
+        options:
+          - 'all'
+          - 'x86_64'
+          - 'NanoPi-R4S'
+      custom_profile:
+        description: '自定义 Profile（留空使用默认 generic / friendlyarm_nanopi-r4s，仅选单机型时生效）'
+        type: string
+        required: false
+        default: ''
+      openwrt_version:
+        description: 'OpenWrt 版本（填 latest 自动获取最新稳定版，或填具体版本如 25.12.6）'
+        type: string
+        required: false
+        default: 'latest'
+      kernel_partsize:
+        description: 'Kernel 分区大小（单位 MB，默认 32）'
+        type: string
+        required: false
+        default: '32'
+      rootfs_partsize:
+        description: 'RootFS 分区大小（单位 MB，默认 256）'
+        type: string
+        required: false
+        default: '256'
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.config.outputs.matrix }}
+      openwrt_version: ${{ steps.config.outputs.openwrt_version }}
+      kernel_partsize: ${{ steps.config.outputs.kernel_partsize }}
+      rootfs_partsize: ${{ steps.config.outputs.rootfs_partsize }}
+    steps:
+      - name: Resolve Build Parameters and Matrix
+        id: config
+        run: |
+          set -e
+          TARGET_DEVICE="${{ inputs.target_device || 'all' }}"
+          CUSTOM_PROFILE="$(echo "${{ inputs.custom_profile }}" | xargs)"
+          REQ_VERSION="$(echo "${{ inputs.openwrt_version || 'latest' }}" | xargs)"
+          KERNEL_PARTSIZE="$(echo "${{ inputs.kernel_partsize || '32' }}" | xargs | sed -E 's/[Mm][Bb]?$//')"
+          ROOTFS_PARTSIZE="$(echo "${{ inputs.rootfs_partsize || '256' }}" | xargs | sed -E 's/[Mm][Bb]?$//')"
+
+          if ! [[ "$KERNEL_PARTSIZE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid kernel_partsize: '${KERNEL_PARTSIZE}'. Please enter a positive integer (MB)."
+            exit 1
+          fi
+          if ! [[ "$ROOTFS_PARTSIZE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid rootfs_partsize: '${ROOTFS_PARTSIZE}'. Please enter a positive integer (MB)."
+            exit 1
+          fi
+
+          if [ "$REQ_VERSION" = "latest" ] || [ -z "$REQ_VERSION" ]; then
+            OPENWRT_VERSION=$(curl -fsSL https://downloads.openwrt.org/releases/ | grep -oP 'href="\K[0-9]+\.[0-9]+\.[0-9]+(?=/")' | sort -V | tail -n1)
+            if [ -z "$OPENWRT_VERSION" ]; then
+              echo "::error::Failed to detect latest OpenWrt stable version."
+              exit 1
+            fi
+          else
+            OPENWRT_VERSION="$REQ_VERSION"
+          fi
+
+          if [ -n "$CUSTOM_PROFILE" ] && [ "$TARGET_DEVICE" = "all" ]; then
+            echo "::warning::custom_profile ('${CUSTOM_PROFILE}') is ignored when target_device is 'all'. Select a single device to override profile."
+          fi
+
+          MATRIX_JSON=$(jq -c \
+            --arg dev "$TARGET_DEVICE" \
+            --arg prof "$CUSTOM_PROFILE" '
+            (if $dev == "all" then . else map(select(.display_name == $dev)) end)
+            | if ($prof != "" and $dev != "all") then map(.profile = $prof) else . end
+            | {include: .}
+          ' << 'EOF'
+          [
+            {
+              "target": "x86/64",
+              "subtarget": "x86-64",
+              "profile": "generic",
+              "arch": "x86_64",
+              "display_name": "x86_64",
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server qemu-ga keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+            },
+            {
+              "target": "rockchip/armv8",
+              "subtarget": "rockchip-armv8",
+              "profile": "friendlyarm_nanopi-r4s",
+              "arch": "aarch64_generic",
+              "display_name": "NanoPi-R4S",
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+            }
+          ]
+          EOF
+          )
+
+          echo "Target Device:    ${TARGET_DEVICE}"
+          echo "OpenWrt Version:  ${OPENWRT_VERSION}"
+          echo "Kernel PartSize:  ${KERNEL_PARTSIZE}MB"
+          echo "RootFS PartSize:  ${ROOTFS_PARTSIZE}MB"
+          echo "Resolved Matrix:  ${MATRIX_JSON}"
+
+          echo "openwrt_version=${OPENWRT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "kernel_partsize=${KERNEL_PARTSIZE}" >> "$GITHUB_OUTPUT"
+          echo "rootfs_partsize=${ROOTFS_PARTSIZE}" >> "$GITHUB_OUTPUT"
+          echo "matrix=${MATRIX_JSON}" >> "$GITHUB_OUTPUT"
+
   build_openwrt_image:
     runs-on: ubuntu-latest
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: x86/64
-            subtarget: x86-64
-            profile: generic
-            arch: x86_64
-            display_name: x86_64
-            packages: >-
-              dnsmasq-full -dnsmasq
-              chinadns-ng dns2socks microsocks tcping xray-core geoview
-              luci-app-passwall luci-i18n-passwall-zh-cn
-              kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan
-              bash htop unzip inotifywait openssh-sftp-server qemu-ga
-              keepalived luci-app-keepalived
-              luci luci-ssl luci-compat
-              luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn
-              luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn
-              luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn
-              luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material
-          - target: rockchip/armv8
-            subtarget: rockchip-armv8
-            profile: friendlyarm_nanopi-r4s
-            arch: aarch64_generic
-            display_name: NanoPi-R4S
-            packages: >-
-              dnsmasq-full -dnsmasq
-              chinadns-ng dns2socks microsocks tcping xray-core geoview
-              luci-app-passwall luci-i18n-passwall-zh-cn
-              kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan
-              bash htop unzip inotifywait openssh-sftp-server
-              keepalived luci-app-keepalived
-              luci luci-ssl luci-compat
-              luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn
-              luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn
-              luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn
-              luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Checkout Repository
@@ -62,30 +138,23 @@ jobs:
             build-essential libncurses-dev zlib1g-dev gawk git gettext \
             libssl-dev xsltproc rsync wget unzip ca-certificates curl jq zstd
 
-      - name: Get Latest OpenWrt ImageBuilder SDK URL
+      - name: Get OpenWrt ImageBuilder SDK URL
         id: openwrt_sdk
         run: |
-          LATEST_STABLE_VERSION=$(curl -fsSL https://downloads.openwrt.org/releases/ | grep -oP 'href="\K[0-9]+\.[0-9]+\.[0-9]+(?=/")' | sort -V | tail -n1)
-          if [ -z "$LATEST_STABLE_VERSION" ]; then
-            echo "::error::Failed to detect latest OpenWrt stable version."
-            exit 1
-          fi
-          echo "Latest OpenWrt stable version: $LATEST_STABLE_VERSION"
-          echo "LATEST_STABLE_VERSION=$LATEST_STABLE_VERSION" >> "$GITHUB_OUTPUT"
-
+          OPENWRT_VERSION="${{ needs.prepare.outputs.openwrt_version }}"
           TARGET="${{ matrix.target }}"
           SUBTARGET="${{ matrix.subtarget }}"
-          SDK_URL_PRIMARY="https://downloads.openwrt.org/releases/${LATEST_STABLE_VERSION}/targets/${TARGET}/openwrt-imagebuilder-${LATEST_STABLE_VERSION}-${SUBTARGET}.Linux-x86_64.tar.zst"
+          SDK_URL_PRIMARY="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${TARGET}/openwrt-imagebuilder-${OPENWRT_VERSION}-${SUBTARGET}.Linux-x86_64.tar.zst"
 
           if curl --output /dev/null --silent --head --fail "$SDK_URL_PRIMARY"; then
             echo "SDK_URL=$SDK_URL_PRIMARY" >> "$GITHUB_OUTPUT"
             echo "Using SDK URL: $SDK_URL_PRIMARY"
           else
             echo "Primary SDK URL not found. Searching directory listing..."
-            SDK_DIR_URL="https://downloads.openwrt.org/releases/${LATEST_STABLE_VERSION}/targets/${TARGET}/"
-            SDK_FILENAME=$(curl -fsSL "$SDK_DIR_URL" | grep -oP 'openwrt-imagebuilder-'"${LATEST_STABLE_VERSION}"'-'"${SUBTARGET}"'\.Linux-x86_64\.tar\.zst' | head -n1)
+            SDK_DIR_URL="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${TARGET}/"
+            SDK_FILENAME=$(curl -fsSL "$SDK_DIR_URL" | grep -oP 'openwrt-imagebuilder-'"${OPENWRT_VERSION}"'-'"${SUBTARGET}"'\.Linux-x86_64\.tar\.zst' | head -n1)
             if [ -z "$SDK_FILENAME" ]; then
-              echo "::error::Could not find ImageBuilder SDK (tar.zst) for ${LATEST_STABLE_VERSION} on ${TARGET}."
+              echo "::error::Could not find ImageBuilder SDK (tar.zst) for ${OPENWRT_VERSION} on ${TARGET}."
               exit 1
             fi
             SDK_URL_FALLBACK="${SDK_DIR_URL}${SDK_FILENAME}"
@@ -179,24 +248,29 @@ jobs:
         working-directory: ${{ env.IMAGEBUILDER_PATH }}
         run: |
           CONFIG_FILE=".config"
+          KERNEL_PARTSIZE="${{ needs.prepare.outputs.kernel_partsize }}"
+          ROOTFS_PARTSIZE="${{ needs.prepare.outputs.rootfs_partsize }}"
           [ -f "$CONFIG_FILE" ] || echo "# Generated by GitHub Actions" > "$CONFIG_FILE"
 
           if grep -q "CONFIG_TARGET_KERNEL_PARTSIZE=" "$CONFIG_FILE"; then
-            sed -i 's/.*CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=32/' "$CONFIG_FILE"
+            sed -i "s/.*CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=${KERNEL_PARTSIZE}/" "$CONFIG_FILE"
           else
-            echo "CONFIG_TARGET_KERNEL_PARTSIZE=32" >> "$CONFIG_FILE"
+            echo "CONFIG_TARGET_KERNEL_PARTSIZE=${KERNEL_PARTSIZE}" >> "$CONFIG_FILE"
           fi
 
           if grep -q "CONFIG_TARGET_ROOTFS_PARTSIZE=" "$CONFIG_FILE"; then
-            sed -i 's/.*CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=256/' "$CONFIG_FILE"
+            sed -i "s/.*CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}/" "$CONFIG_FILE"
           else
-            echo "CONFIG_TARGET_ROOTFS_PARTSIZE=256" >> "$CONFIG_FILE"
+            echo "CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}" >> "$CONFIG_FILE"
           fi
 
       - name: Build OpenWrt Image
         id: build_image
         working-directory: ${{ env.IMAGEBUILDER_PATH }}
         run: |
+          KERNEL_PARTSIZE="${{ needs.prepare.outputs.kernel_partsize }}"
+          ROOTFS_PARTSIZE="${{ needs.prepare.outputs.rootfs_partsize }}"
+
           # 伪装 1：使用空白 OpenSSL 配置文件，兼容 ImageBuilder 内置工具且消除路径警告
           EMPTY_OPENSSL_CONF="${RUNNER_TEMP}/empty-openssl.cnf"
           : > "$EMPTY_OPENSSL_CONF"
@@ -222,11 +296,11 @@ jobs:
             mkdir -p "staging_dir/target-x86_64_musl/root-x86/boot"
           fi
 
-          echo "Starting image build for ${{ matrix.display_name }} (${{ matrix.profile }})..."
+          echo "Starting image build for ${{ matrix.display_name }} (${{ matrix.profile }}) [Kernel=${KERNEL_PARTSIZE}MB, RootFS=${ROOTFS_PARTSIZE}MB]..."
           make image \
             PROFILE="${{ matrix.profile }}" \
             PACKAGES="${{ matrix.packages }}" \
-            ROOTFS_PARTSIZE=256
+            ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE}"
 
           BUILD_OUTPUT_PATH="${{ env.IMAGEBUILDER_PATH }}/bin/targets/${{ matrix.target }}"
           echo "BUILD_OUTPUT_PATH=${BUILD_OUTPUT_PATH}" >> "$GITHUB_OUTPUT"
@@ -238,7 +312,9 @@ jobs:
         run: |
           set -e
           BUILD_DATE_STRING="$(date +'%Y-%m-%d %H:%M:%S UTC')"
-          OPENWRT_SDK_VERSION="${{ steps.openwrt_sdk.outputs.LATEST_STABLE_VERSION }}"
+          OPENWRT_SDK_VERSION="${{ needs.prepare.outputs.openwrt_version }}"
+          KERNEL_PARTSIZE="${{ needs.prepare.outputs.kernel_partsize }}"
+          ROOTFS_PARTSIZE="${{ needs.prepare.outputs.rootfs_partsize }}"
           BUILD_OUTPUT_DIR="${{ steps.build_image.outputs.BUILD_OUTPUT_PATH }}"
           NOTES_FILE="${GITHUB_WORKSPACE}/release_notes.md"
 
@@ -246,8 +322,8 @@ jobs:
             echo "OpenWrt image built on ${BUILD_DATE_STRING}."
             echo "Profile: ${{ matrix.profile }} (${{ matrix.display_name }})"
             echo "ImageBuilder Version: SDK for OpenWrt ${OPENWRT_SDK_VERSION}"
-            echo "Kernel Partition Size: 32MB"
-            echo "RootFS Partition Size: 256MB"
+            echo "Kernel Partition Size: ${KERNEL_PARTSIZE}MB"
+            echo "RootFS Partition Size: ${ROOTFS_PARTSIZE}MB"
             echo ""
             echo "**Specified Packages included in this build (from manifest):**"
           } > "$NOTES_FILE"
