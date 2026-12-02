@@ -2,7 +2,7 @@ name: Check Passwall Update
 
 on:
   schedule:
-    - cron: '0 17 * * *' # Runs daily at 00:00 UTC
+    - cron: '0 17 * * *' # Runs daily at 17:00 UTC (01:00 Beijing Time)
   workflow_dispatch: # Allows manual triggering for testing
 
 jobs:
@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           token: ${{ secrets.ACTIONS_PAT }} # IMPORTANT: Use PAT to ensure the push triggers the next workflow
           fetch-depth: 0 # Fetch all history so we can check existing tags
