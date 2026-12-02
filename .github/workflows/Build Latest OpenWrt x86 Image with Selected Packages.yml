@@ -207,7 +207,7 @@ jobs:
               "profile": "generic",
               "arch": "x86_64",
               "display_name": "x86_64",
-              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server qemu-ga keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server qemu-ga keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
             },
             {
               "target": "rockchip/armv8",
@@ -215,7 +215,7 @@ jobs:
               "profile": "friendlyarm_nanopi-r4s",
               "arch": "aarch64_generic",
               "display_name": "NanoPi-R4S",
-              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
             }
           ]
           EOF
