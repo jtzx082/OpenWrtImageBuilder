@@ -174,11 +174,13 @@ jobs:
       - name: Build OpenWrt Image
         id: build_image
         working-directory: ${{ env.IMAGEBUILDER_PATH }}
-        env:
-          # 伪装 OpenSSL 配置路径，消除官方编译机硬编码路径警告
-          OPENSSL_CONF: /etc/ssl/openssl.cnf
         run: |
-          # 伪装 1：创建宿主机空占位脚本，消除 Passwall 在宿主机执行时的 /lib/functions/network.sh 缺失报错
+          # 伪装 1：使用空白 OpenSSL 配置文件，兼容 ImageBuilder 内置工具且消除路径警告
+          EMPTY_OPENSSL_CONF="${RUNNER_TEMP}/empty-openssl.cnf"
+          : > "$EMPTY_OPENSSL_CONF"
+          export OPENSSL_CONF="$EMPTY_OPENSSL_CONF"
+
+          # 伪装 2：创建宿主机空占位脚本，消除 Passwall 在宿主机执行时的 /lib/functions/network.sh 缺失报错
           CREATED_FAKE_NET_SH=false
           cleanup_stubs() {
             if [ "$CREATED_FAKE_NET_SH" = "true" ]; then
@@ -193,7 +195,7 @@ jobs:
             CREATED_FAKE_NET_SH=true
           fi
 
-          # 伪装 2：为 x86_64 预创建空的 staging boot 目录，消除 4 次 cp: cannot stat .../boot/. 报错
+          # 伪装 3：为 x86_64 预创建空的 staging boot 目录，消除 4 次 cp: cannot stat .../boot/. 报错
           if [ "${{ matrix.target }}" = "x86/64" ]; then
             mkdir -p "staging_dir/target-x86_64_musl/root-x86/boot"
           fi
