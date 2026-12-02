@@ -35,6 +35,11 @@ on:
         type: string
         required: false
         default: '256'
+      extra_packages:
+        description: '临时追加或剔除软件包（空格分隔，剔除加 - 前缀，如: vim -luci-theme-material）'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -47,16 +52,31 @@ jobs:
       openwrt_version: ${{ steps.config.outputs.openwrt_version }}
       kernel_partsize: ${{ steps.config.outputs.kernel_partsize }}
       rootfs_partsize: ${{ steps.config.outputs.rootfs_partsize }}
+      extra_packages: ${{ steps.config.outputs.extra_packages }}
     steps:
       - name: Resolve Build Parameters and Matrix
         id: config
+        env:
+          INPUT_TARGET_DEVICE: ${{ inputs.target_device }}
+          INPUT_CUSTOM_PROFILE: ${{ inputs.custom_profile }}
+          INPUT_OPENWRT_VERSION: ${{ inputs.openwrt_version }}
+          INPUT_KERNEL_PARTSIZE: ${{ inputs.kernel_partsize }}
+          INPUT_ROOTFS_PARTSIZE: ${{ inputs.rootfs_partsize }}
+          INPUT_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
         run: |
           set -e
-          TARGET_DEVICE="${{ inputs.target_device || 'all' }}"
-          CUSTOM_PROFILE="$(echo "${{ inputs.custom_profile }}" | xargs)"
-          REQ_VERSION="$(echo "${{ inputs.openwrt_version || 'latest' }}" | xargs)"
-          KERNEL_PARTSIZE="$(echo "${{ inputs.kernel_partsize || '32' }}" | xargs | sed -E 's/[Mm][Bb]?$//')"
-          ROOTFS_PARTSIZE="$(echo "${{ inputs.rootfs_partsize || '256' }}" | xargs | sed -E 's/[Mm][Bb]?$//')"
+          TARGET_DEVICE="${INPUT_TARGET_DEVICE:-all}"
+          CUSTOM_PROFILE="$(printf '%s' "${INPUT_CUSTOM_PROFILE:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          REQ_VERSION="$(printf '%s' "${INPUT_OPENWRT_VERSION:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          [ -z "$REQ_VERSION" ] && REQ_VERSION="latest"
+
+          KERNEL_PARTSIZE="$(printf '%s' "${INPUT_KERNEL_PARTSIZE:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[Mm][Bb]?$//')"
+          [ -z "$KERNEL_PARTSIZE" ] && KERNEL_PARTSIZE="32"
+
+          ROOTFS_PARTSIZE="$(printf '%s' "${INPUT_ROOTFS_PARTSIZE:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[Mm][Bb]?$//')"
+          [ -z "$ROOTFS_PARTSIZE" ] && ROOTFS_PARTSIZE="256"
+
+          EXTRA_PACKAGES="$(printf '%s' "${INPUT_EXTRA_PACKAGES:-}" | tr ',\r\n\t' '    ' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g')"
 
           if ! [[ "$KERNEL_PARTSIZE" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Invalid kernel_partsize: '${KERNEL_PARTSIZE}'. Please enter a positive integer (MB)."
@@ -66,8 +86,12 @@ jobs:
             echo "::error::Invalid rootfs_partsize: '${ROOTFS_PARTSIZE}'. Please enter a positive integer (MB)."
             exit 1
           fi
+          if [ -n "$EXTRA_PACKAGES" ] && ! [[ "$EXTRA_PACKAGES" =~ ^[A-Za-z0-9._+\ -]+$ ]]; then
+            echo "::error::Invalid characters in extra_packages: '${EXTRA_PACKAGES}'. Use package names separated by spaces."
+            exit 1
+          fi
 
-          if [ "$REQ_VERSION" = "latest" ] || [ -z "$REQ_VERSION" ]; then
+          if [ "$REQ_VERSION" = "latest" ]; then
             OPENWRT_VERSION=$(curl -fsSL https://downloads.openwrt.org/releases/ | grep -oP 'href="\K[0-9]+\.[0-9]+\.[0-9]+(?=/")' | sort -V | tail -n1)
             if [ -z "$OPENWRT_VERSION" ]; then
               echo "::error::Failed to detect latest OpenWrt stable version."
@@ -83,9 +107,25 @@ jobs:
 
           MATRIX_JSON=$(jq -c \
             --arg dev "$TARGET_DEVICE" \
-            --arg prof "$CUSTOM_PROFILE" '
+            --arg prof "$CUSTOM_PROFILE" \
+            --arg extra "$EXTRA_PACKAGES" '
+            def merge_pkgs($e):
+              ($e | split(" ") | map(select(length > 0 and . != "-"))) as $tokens
+              | (split(" ") | map(select(length > 0))) as $base
+              | reduce $tokens[] as $t ($base;
+                  if ($t | startswith("-")) then
+                    ($t[1:]) as $name
+                    | map(select(. != $name and . != $t)) + [$t]
+                  else
+                    ("-" + $t) as $neg
+                    | map(select(. != $neg and . != $t)) + [$t]
+                  end
+                )
+              | join(" ");
+
             (if $dev == "all" then . else map(select(.display_name == $dev)) end)
             | if ($prof != "" and $dev != "all") then map(.profile = $prof) else . end
+            | map(.packages |= merge_pkgs($extra))
             | {include: .}
           ' << 'EOF'
           [
@@ -113,11 +153,13 @@ jobs:
           echo "OpenWrt Version:  ${OPENWRT_VERSION}"
           echo "Kernel PartSize:  ${KERNEL_PARTSIZE}MB"
           echo "RootFS PartSize:  ${ROOTFS_PARTSIZE}MB"
+          echo "Extra Packages:   ${EXTRA_PACKAGES:-(none)}"
           echo "Resolved Matrix:  ${MATRIX_JSON}"
 
           echo "openwrt_version=${OPENWRT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "kernel_partsize=${KERNEL_PARTSIZE}" >> "$GITHUB_OUTPUT"
           echo "rootfs_partsize=${ROOTFS_PARTSIZE}" >> "$GITHUB_OUTPUT"
+          echo "extra_packages=${EXTRA_PACKAGES}" >> "$GITHUB_OUTPUT"
           echo "matrix=${MATRIX_JSON}" >> "$GITHUB_OUTPUT"
 
   build_openwrt_image:
@@ -267,6 +309,8 @@ jobs:
       - name: Build OpenWrt Image
         id: build_image
         working-directory: ${{ env.IMAGEBUILDER_PATH }}
+        env:
+          MATRIX_PACKAGES: ${{ matrix.packages }}
         run: |
           KERNEL_PARTSIZE="${{ needs.prepare.outputs.kernel_partsize }}"
           ROOTFS_PARTSIZE="${{ needs.prepare.outputs.rootfs_partsize }}"
@@ -299,7 +343,7 @@ jobs:
           echo "Starting image build for ${{ matrix.display_name }} (${{ matrix.profile }}) [Kernel=${KERNEL_PARTSIZE}MB, RootFS=${ROOTFS_PARTSIZE}MB]..."
           make image \
             PROFILE="${{ matrix.profile }}" \
-            PACKAGES="${{ matrix.packages }}" \
+            PACKAGES="${MATRIX_PACKAGES}" \
             ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE}"
 
           BUILD_OUTPUT_PATH="${{ env.IMAGEBUILDER_PATH }}/bin/targets/${{ matrix.target }}"
@@ -309,6 +353,9 @@ jobs:
 
       - name: Generate Release Notes
         id: generate_release_notes
+        env:
+          MATRIX_PACKAGES: ${{ matrix.packages }}
+          EXTRA_PACKAGES: ${{ needs.prepare.outputs.extra_packages }}
         run: |
           set -e
           BUILD_DATE_STRING="$(date +'%Y-%m-%d %H:%M:%S UTC')"
@@ -324,6 +371,9 @@ jobs:
             echo "ImageBuilder Version: SDK for OpenWrt ${OPENWRT_SDK_VERSION}"
             echo "Kernel Partition Size: ${KERNEL_PARTSIZE}MB"
             echo "RootFS Partition Size: ${ROOTFS_PARTSIZE}MB"
+            if [ -n "$EXTRA_PACKAGES" ]; then
+              echo "Extra Packages Override: \`${EXTRA_PACKAGES}\`"
+            fi
             echo ""
             echo "**Specified Packages included in this build (from manifest):**"
           } > "$NOTES_FILE"
@@ -334,7 +384,7 @@ jobs:
             {
               echo "| Package Name | Version |"
               echo "|---|---|"
-              for PKG_NAME in ${{ matrix.packages }}; do
+              for PKG_NAME in $MATRIX_PACKAGES; do
                 [[ "$PKG_NAME" == -* ]] && continue
                 VERSION=$(grep -E "^${PKG_NAME} - " "$MANIFEST_FILE" | head -n1 | sed -E "s/^${PKG_NAME} - //" || true)
                 if [ -n "$VERSION" ]; then
