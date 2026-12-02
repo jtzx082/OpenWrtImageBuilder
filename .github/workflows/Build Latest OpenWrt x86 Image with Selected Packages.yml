@@ -207,7 +207,7 @@ jobs:
               "profile": "generic",
               "arch": "x86_64",
               "display_name": "x86_64",
-              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server qemu-ga keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server qemu-ga keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material luci-theme-argon luci-i18n-argon-config-zh-cn"
             },
             {
               "target": "rockchip/armv8",
@@ -215,7 +215,7 @@ jobs:
               "profile": "friendlyarm_nanopi-r4s",
               "arch": "aarch64_generic",
               "display_name": "NanoPi-R4S",
-              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material"
+              "packages": "dnsmasq-full -dnsmasq chinadns-ng dns2socks microsocks tcping xray-core geoview luci-app-passwall luci-i18n-passwall-zh-cn kmod-nft-nat kmod-nft-socket kmod-nft-tproxy kmod-macvlan bash htop unzip inotifywait openssh-sftp-server keepalived luci-app-keepalived luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-ddns-zh-cn ddns-scripts-cloudflare ddns-scripts-aliyun ddns-scripts-dnspod ddns-scripts-dnspod-v3 openssl-util ca-certificates bind-host luci-i18n-adblock-zh-cn luci-i18n-banip-zh-cn luci-i18n-nlbwmon-zh-cn luci-i18n-statistics-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-watchcat-zh-cn luci-i18n-wol-zh-cn luci-theme-openwrt-2020 luci-theme-openwrt luci-theme-material luci-theme-argon luci-i18n-argon-config-zh-cn"
             }
           ]
           EOF
@@ -361,25 +361,81 @@ jobs:
           echo "Packages ready in $PACKAGE_DIR:"
           ls -lh "$PACKAGE_DIR"
 
-      - name: Prepare Custom Network Configuration
-        id: custom_network
+      - name: Fetch and Place Latest Argon Theme APK Files
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          PACKAGE_DIR="${{ env.IMAGEBUILDER_PATH }}/packages"
+          mkdir -p "$PACKAGE_DIR"
+
+          LATEST_URL="https://api.github.com/repos/jerrykuku/luci-theme-argon/releases/latest"
+          TAGS_URL="https://api.github.com/repos/jerrykuku/luci-theme-argon/releases?per_page=1"
+
+          HTTP_CODE=$(curl -L -s -o argon_release.json -w "%{http_code}" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$LATEST_URL")
+
+          if [ "$HTTP_CODE" = "404" ]; then
+            echo "::warning::Argon 'latest' release not found, falling back to newest release..."
+            HTTP_CODE=$(curl -L -s -o argon_list.json -w "%{http_code}" \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$TAGS_URL")
+            if [ "$HTTP_CODE" = "200" ]; then
+              jq '.[0]' argon_list.json > argon_release.json
+            fi
+          fi
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::error::Failed to fetch Argon release metadata (HTTP $HTTP_CODE)."
+            cat argon_release.json || true
+            exit 1
+          fi
+
+          echo "APK assets found in Argon release:"
+          jq -r '.assets[].name | select(endswith(".apk"))' argon_release.json
+
+          ARGON_THEME_URL=$(jq -r '.assets[] | select(.name | test("^luci-theme-argon[-_].*\\.apk$")) | .browser_download_url' argon_release.json | head -n1)
+          ARGON_I18N_URL=$(jq -r '.assets[] | select(.name | test("^luci-i18n-argon-config-zh-cn[-_].*\\.apk$")) | .browser_download_url' argon_release.json | head -n1)
+
+          echo "Argon Theme: $ARGON_THEME_URL"
+          echo "Argon i18n:  $ARGON_I18N_URL"
+
+          if [ -z "$ARGON_THEME_URL" ]; then
+            echo "::error::Required luci-theme-argon APK not found in release."
+            exit 1
+          fi
+
+          wget -q -P "$PACKAGE_DIR" "$ARGON_THEME_URL"
+          if [ -n "$ARGON_I18N_URL" ]; then
+            wget -q -P "$PACKAGE_DIR" "$ARGON_I18N_URL"
+          else
+            echo "::warning::luci-i18n-argon-config-zh-cn APK not found in release."
+          fi
+
+          rm -f argon_release.json argon_list.json
+
+          echo "Argon APK files ready in $PACKAGE_DIR:"
+          ls -lh "$PACKAGE_DIR"/*argon*.apk
+
+      - name: Prepare Custom Files (Network & Default Theme)
+        id: custom_files
         env:
           LAN_IP: ${{ matrix.lan_ip }}
           LAN_PORTS: ${{ matrix.lan_ports }}
           WAN_PORT: ${{ matrix.wan_port }}
         run: |
           set -e
-          if [ -z "$LAN_IP" ] && [ -z "$LAN_PORTS" ] && [ -z "$WAN_PORT" ]; then
-            echo "No custom network overrides for ${{ matrix.display_name }}. Keeping OpenWrt defaults."
-            echo "CUSTOM_FILES_DIR=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           CUSTOM_FILES_DIR="${GITHUB_WORKSPACE}/custom_files"
-          UCI_SCRIPT="${CUSTOM_FILES_DIR}/etc/uci-defaults/99-custom-network"
-          mkdir -p "$(dirname "$UCI_SCRIPT")"
+          UCI_DIR="${CUSTOM_FILES_DIR}/etc/uci-defaults"
+          mkdir -p "$UCI_DIR"
 
-          cat <<EOF > "$UCI_SCRIPT"
+          # 1. 仅当存在网络自定义参数时生成网络配置脚本
+          if [ -n "$LAN_IP" ] || [ -n "$LAN_PORTS" ] || [ -n "$WAN_PORT" ]; then
+            UCI_SCRIPT="${UCI_DIR}/99-custom-network"
+            cat <<EOF > "$UCI_SCRIPT"
           #!/bin/sh
           # Generated by GitHub Actions ImageBuilder workflow
 
@@ -436,13 +492,28 @@ jobs:
           uci commit network
           exit 0
           EOF
+            chmod 755 "$UCI_SCRIPT"
+            echo "Generated ${UCI_SCRIPT}:"
+            cat "$UCI_SCRIPT"
+          else
+            echo "No custom network overrides for ${{ matrix.display_name }}. Keeping OpenWrt defaults."
+          fi
 
-          # 去除缩进空格并赋予可执行权限
-          sed -i 's/^          //' "$UCI_SCRIPT"
-          chmod 755 "$UCI_SCRIPT"
+          # 2. 将 Argon 设为默认主题（带目录存在校验，防止临时用 -luci-theme-argon 剔除时破坏界面）
+          THEME_SCRIPT="${UCI_DIR}/99-default-argon"
+          cat <<'EOF' > "$THEME_SCRIPT"
+          #!/bin/sh
+          if [ -d /www/luci-static/argon ]; then
+            uci -q get luci.themes.Argon >/dev/null 2>&1 || uci set luci.themes.Argon='/luci-static/argon'
+            uci set luci.main.mediaurlbase='/luci-static/argon'
+            uci commit luci
+          fi
+          exit 0
+          EOF
+          chmod 755 "$THEME_SCRIPT"
+          echo "Generated ${THEME_SCRIPT}:"
+          cat "$THEME_SCRIPT"
 
-          echo "Generated ${UCI_SCRIPT}:"
-          cat "$UCI_SCRIPT"
           echo "CUSTOM_FILES_DIR=${CUSTOM_FILES_DIR}" >> "$GITHUB_OUTPUT"
 
       - name: Modify ImageBuilder .config File
@@ -470,7 +541,7 @@ jobs:
         working-directory: ${{ env.IMAGEBUILDER_PATH }}
         env:
           MATRIX_PACKAGES: ${{ matrix.packages }}
-          CUSTOM_FILES_DIR: ${{ steps.custom_network.outputs.CUSTOM_FILES_DIR }}
+          CUSTOM_FILES_DIR: ${{ steps.custom_files.outputs.CUSTOM_FILES_DIR }}
         run: |
           KERNEL_PARTSIZE="${{ needs.prepare.outputs.kernel_partsize }}"
           ROOTFS_PARTSIZE="${{ needs.prepare.outputs.rootfs_partsize }}"
@@ -534,12 +605,18 @@ jobs:
           BUILD_OUTPUT_DIR="${{ steps.build_image.outputs.BUILD_OUTPUT_PATH }}"
           NOTES_FILE="${GITHUB_WORKSPACE}/release_notes.md"
 
+          DEFAULT_THEME="Bootstrap (OpenWrt Default)"
+          if [[ " $MATRIX_PACKAGES " == *" luci-theme-argon "* ]]; then
+            DEFAULT_THEME="Argon"
+          fi
+
           {
             echo "OpenWrt image built on ${BUILD_DATE_STRING}."
             echo "Profile: ${{ matrix.profile }} (${{ matrix.display_name }})"
             echo "ImageBuilder Version: SDK for OpenWrt ${OPENWRT_SDK_VERSION}"
             echo "Kernel Partition Size: ${KERNEL_PARTSIZE}MB"
             echo "RootFS Partition Size: ${ROOTFS_PARTSIZE}MB"
+            echo "Default LuCI Theme: ${DEFAULT_THEME}"
             echo "Default LAN IP: ${LAN_IP:-192.168.1.1/24 (OpenWrt Default)}"
             echo "Default LAN Ports (br-lan): ${LAN_PORTS:-(OpenWrt Hardware Default)}"
             echo "Default WAN/WAN6 Port: ${WAN_PORT:-(OpenWrt Hardware Default)}"
